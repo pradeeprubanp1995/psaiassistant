@@ -1,0 +1,38 @@
+name: psaassistant
+
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-psaassistant}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-tamilai}
+      POSTGRES_DB: ${POSTGRES_DB:-psaassistant}
+    volumes: [pgdata:/var/lib/postgresql/data]
+  redis:
+    image: redis:7
+  api:
+    build: ./backend
+    env_file: .env
+    environment:
+      TZ: Asia/Kolkata
+    command: sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"
+    depends_on: [db, redis]
+  worker:
+    build: ./backend
+    env_file: .env
+    environment:
+      TZ: Asia/Kolkata
+    command: celery -A app.tasks worker -l info
+    depends_on: [db, redis]
+  beat:
+    build: ./backend
+    env_file: .env
+    environment:
+      TZ: Asia/Kolkata
+    command: celery -A app.tasks beat -l info
+    depends_on: [redis]
+  web:
+    build: ./frontend
+    ports: ["8080:80"]
+    depends_on: [api]
+volumes: {pgdata: {}}
