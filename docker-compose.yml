@@ -8,31 +8,71 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-tamilai}
       POSTGRES_DB: ${POSTGRES_DB:-psaassistant}
     volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-psaassistant} -d ${POSTGRES_DB:-psaassistant}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
   redis:
     image: redis:7
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
   api:
     build: ./backend
     env_file: .env
     environment:
       TZ: Asia/Kolkata
     command: sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"
-    depends_on: [db, redis]
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3).read()"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
   worker:
     build: ./backend
     env_file: .env
     environment:
       TZ: Asia/Kolkata
     command: celery -A app.tasks worker -l info
-    depends_on: [db, redis]
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
   beat:
     build: ./backend
     env_file: .env
     environment:
       TZ: Asia/Kolkata
     command: celery -A app.tasks beat -l info
-    depends_on: [redis]
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
   web:
     build: ./frontend
     ports: ["8080:80"]
-    depends_on: [api]
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/ || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
 volumes: {pgdata: {}}

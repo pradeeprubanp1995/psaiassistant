@@ -31,10 +31,12 @@ class ProductionSettingsTests(unittest.TestCase):
                 database_url="postgresql+psycopg://psaassistant:pppppppppppppppppppppppp@db:5432/psaassistant",
                 postgres_password="p" * 24,
                 admin_api_key="a" * 32,
+                admin_password="p" * 12,
                 wa_verify_token="v" * 32,
                 wa_app_secret="s" * 32,
                 wa_token="whatsapp-token",
                 wa_phone_id="phone-id",
+                admin_phone="+919876543210",
             )
         self.assertEqual(settings.app_env, "production")
 
@@ -47,10 +49,12 @@ class ProductionSettingsTests(unittest.TestCase):
                     database_url="postgresql+psycopg://psaassistant:wrong-password@db:5432/psaassistant",
                     postgres_password="p" * 24,
                     admin_api_key="a" * 32,
+                    admin_password="p" * 12,
                     wa_verify_token="v" * 32,
                     wa_app_secret="s" * 32,
                     wa_token="whatsapp-token",
                     wa_phone_id="phone-id",
+                    admin_phone="+919876543210",
                 )
 
 
@@ -80,6 +84,13 @@ class WebhookSignatureTests(unittest.TestCase):
                 params={"hub.verify_token": "incorrect", "hub.challenge": "123"},
             )
             self.assertEqual(rejected.status_code, 403)
+
+    def test_security_headers_are_applied(self):
+        client = TestClient(main.app)
+        response = client.get("/health")
+        self.assertEqual(response.headers["x-content-type-options"], "nosniff")
+        self.assertEqual(response.headers["x-frame-options"], "DENY")
+        self.assertIn("default-src 'self'", response.headers["content-security-policy"])
 
 
 if __name__ == "__main__":
