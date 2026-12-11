@@ -24,7 +24,18 @@ class Settings(BaseSettings):
     wa_phone_id: str = ""
     wa_verify_token: str = "verify-me"
     wa_app_secret: str = ""  # Meta App Secret, used to verify webhook signatures
+    email_enabled: bool = False
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_username: str = ""
+    smtp_password: str = ""
+    smtp_from: str = ""
+    smtp_use_tls: bool = True
+    admin_email: str = ""
+    admin_phone: str = ""
     admin_api_key: str = "change-me"
+    admin_username: str = "admin"
+    admin_password: str = "change-me"
     business_name: str = "PS Service Center"
     open_hour: int = 10
     close_hour: int = 18
@@ -38,6 +49,8 @@ class Settings(BaseSettings):
         invalid_settings = []
         if len(self.admin_api_key) < 32 or self.admin_api_key == "change-me":
             invalid_settings.append("ADMIN_API_KEY")
+        if len(self.admin_password) < 12 or self.admin_password == "change-me":
+            invalid_settings.append("ADMIN_PASSWORD")
         if len(self.wa_verify_token) < 32 or self.wa_verify_token == "verify-me":
             invalid_settings.append("WA_VERIFY_TOKEN")
         if len(self.wa_app_secret) < 32:
@@ -46,6 +59,15 @@ class Settings(BaseSettings):
             invalid_settings.append("WA_TOKEN")
         if not self.wa_phone_id:
             invalid_settings.append("WA_PHONE_ID")
+        if not self.admin_phone:
+            invalid_settings.append("ADMIN_PHONE")
+        if self.email_enabled:
+            if not self.smtp_host:
+                invalid_settings.append("SMTP_HOST")
+            if not self.smtp_from:
+                invalid_settings.append("SMTP_FROM")
+            if not self.admin_email:
+                invalid_settings.append("ADMIN_EMAIL")
         if len(self.postgres_password) < 24 or self.postgres_password == "tamilai":
             invalid_settings.append("POSTGRES_PASSWORD")
         try:

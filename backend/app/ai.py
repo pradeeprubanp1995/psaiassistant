@@ -18,33 +18,33 @@ def embed(texts: list[str]) -> list[list[float]]:
     r.raise_for_status()
     return [d["embedding"] for d in r.json()["data"]]
 
-def _chat_anthropic(system: str, messages: list[dict]) -> str:
+def _chat_anthropic(system: str, messages: list[dict], max_tokens: int) -> str:
     r = httpx.post("https://api.anthropic.com/v1/messages", timeout=60,
                    headers={"x-api-key": s.anthropic_api_key, "anthropic-version": "2023-06-01"},
-                   json={"model": s.llm_model, "max_tokens": 700, "system": system, "messages": messages})
+                   json={"model": s.llm_model, "max_tokens": max_tokens, "system": system, "messages": messages})
     if r.status_code >= 400:
         print(f"[anthropic api error] {r.status_code}: {r.text}")
     r.raise_for_status()
     return r.json()["content"][0]["text"]
 
-def _chat_groq(system: str, messages: list[dict]) -> str:
+def _chat_groq(system: str, messages: list[dict], max_tokens: int) -> str:
     # Groq exposes an OpenAI-compatible endpoint: system goes inside the messages list,
     # not as a separate top-level field like Anthropic's API.
     r = httpx.post("https://api.groq.com/openai/v1/chat/completions", timeout=60,
                    headers={"Authorization": f"Bearer {s.groq_api_key}"},
-                   json={"model": s.groq_model, "max_tokens": 700,
+                   json={"model": s.groq_model, "max_tokens": max_tokens,
                          "messages": [{"role": "system", "content": system}, *messages]})
     if r.status_code >= 400:
         print(f"[groq api error] {r.status_code}: {r.text}")
     r.raise_for_status()
     return r.json()["choices"][0]["message"]["content"]
 
-def chat(system: str, messages: list[dict]) -> str:
+def chat(system: str, messages: list[dict], max_tokens: int = 700) -> str:
     provider = s.llm_provider.lower()
     if provider == "groq":
         if not s.groq_api_key:
             return '{"reply": "AI is not configured yet.", "action": null}'
-        return _chat_groq(system, messages)
+        return _chat_groq(system, messages, max_tokens)
     if not s.anthropic_api_key:
         return '{"reply": "AI is not configured yet.", "action": null}'
-    return _chat_anthropic(system, messages)
+    return _chat_anthropic(system, messages, max_tokens)
