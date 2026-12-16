@@ -13,6 +13,8 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 from . import rag
+from .ai import AIConfigurationError, AIResponseError
+from .admin_agent import run_admin_agent
 from .catalog import (
     AssistantAnswerError,
     CatalogExtractionError,
@@ -2080,104 +2082,6 @@ def _erp_user_order_context(db, user_id: int) -> str:
     )
 
 
-def _erp_admin_context(db) -> str:
-    items = db.scalars(select(StockItem).where(StockItem.active == True)).all()  # noqa: E712
-    low_stock = [
-        item
-        for item in items
-        if 0 < item.in_hand_quantity - item.reserved_quantity <= item.reorder_level
-    ]
-    out_of_stock = [
-        item for item in items if item.in_hand_quantity - item.reserved_quantity <= 0
-    ]
-    pending_count = db.scalar(
-        select(func.count(Order.id)).where(Order.status == "pending")
-    ) or 0
-    recent_orders = db.scalars(
-        select(Order)
-        .options(selectinload(Order.user), selectinload(Order.items))
-        .order_by(Order.created_at.desc())
-        .limit(10)
-    ).all()
-    user_count = db.scalar(select(func.count(User.id))) or 0
-    active_user_count = db.scalar(
-        select(func.count(User.id)).where(User.active == True)  # noqa: E712
-    ) or 0
-    report = build_report_payload(
-        db,
-        datetime.now() - timedelta(days=15),
-        datetime.now() + timedelta(days=1),
-    )
-    lines = [
-        f"active_skus: {len(items)}",
-        f"total_users: {user_count}",
-        f"active_users: {active_user_count}",
-        f"low_stock_skus: {len(low_stock)}",
-        f"out_of_stock_skus: {len(out_of_stock)}",
-        f"pending_orders: {pending_count}",
-        "low_stock_details: "
-        + (
-            ", ".join(
-                f"{item.sku} ({item.in_hand_quantity - item.reserved_quantity})"
-                for item in low_stock[:20]
-            )
-            or "none"
-        ),
-        "out_of_stock_details: "
-        + (
-            ", ".join(item.sku for item in out_of_stock[:20]) or "none"
-        ),
-        "recent_orders: "
-        + (
-            ", ".join(
-                f"#{order.id} {order.user.display_name or order.user.username} "
-                f"{order.status} {sum(item.line_total for item in order.items)}"
-                for order in recent_orders
-            )
-            or "none"
-        ),
-        f"last_15_days_sold_value: {report['summary']['revenue']}",
-        f"last_15_days_sold_units: {report['summary']['sold_units']}",
-        f"last_15_days_average_selling_price: {report['summary']['average_selling_price']}",
-        "last_15_days_brand_sales: "
-        + (
-            ", ".join(
-                f"{row['brand']} {row['revenue']} INR ({row['units']} units)"
-                for row in report["brand_sales"]
-            )
-            or "none"
-        ),
-        "last_15_days_order_status: "
-        + ", ".join(
-            f"{row['status']} {row['count']}"
-            for row in report["order_status"]
-        ),
-        "last_15_days_stock_status: "
-        + ", ".join(
-            f"{row['status']} {row['count']}"
-            for row in report["stock_status"]
-        ),
-        "top_3_users: "
-        + (
-            ", ".join(
-                f"{row['customer']} {row['revenue']} INR ({row['orders']} orders)"
-                for row in report["top_users"]
-            )
-            or "none"
-        ),
-        "customer_activity: "
-        + (
-            ", ".join(
-                f"{row['customer']} {row['revenue']} INR "
-                f"({row['orders']} orders, {row['units']} units)"
-                for row in report["customer_activity"]
-            )
-            or "none"
-        ),
-    ]
-    return "\n".join(lines)
-
-
 @app.get("/api/assistant/conversation")
 def get_assistant_conversation(
     identity: AuthIdentity = Depends(require_user),
@@ -2278,14 +2182,13 @@ def query_admin_assistant(
     if not text:
         raise HTTPException(422, "Question cannot be blank")
     try:
-        answer = answer_erp_question(
-            text,
-            scope="admin",
-            stock_context=_erp_stock_context(db),
-            order_context=_erp_admin_context(db),
-        )
+        answer = run_admin_agent(db, text)
     except AssistantAnswerError as error:
         raise HTTPException(422, str(error)) from error
+    except AIConfigurationError as error:
+        raise HTTPException(503, str(error)) from error
+    except AIResponseError as error:
+        raise HTTPException(502, "Assistant returned an invalid response") from error
     except httpx.HTTPError as error:
         raise HTTPException(502, "Assistant service is unavailable") from error
     _record_audit(
@@ -2294,7 +2197,10 @@ def query_admin_assistant(
         identity,
         "assistant_query",
         "assistant",
-        details={"needs_human": answer["needs_human"]},
+        details={
+            "needs_human": answer["needs_human"],
+            "tools": list(dict.fromkeys(item["tool"] for item in answer["evidence"])),
+        },
     )
     db.commit()
     return answer

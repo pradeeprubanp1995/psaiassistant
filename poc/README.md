@@ -12,6 +12,6 @@ Each POC should be self-contained:
 
 See [`skills/POC_WORKFLOW.md`](../skills/POC_WORKFLOW.md) for the full isolation and Git workflow.
 
-No POC implementation has been added yet.
+The [Agentic Admin Assistant POC](./agentic_admin_assistant/README.md) demonstrates a read-only tool-calling agent over synthetic ERP data.
 
 check

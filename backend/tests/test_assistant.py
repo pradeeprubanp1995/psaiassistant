@@ -7,8 +7,9 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app import catalog, main
+from app.ai import AIConfigurationError
 from app.db import Base, get_db
-from app.models import AssistantConversation, AssistantMessage, CatalogItem
+from app.models import AssistantConversation, AssistantMessage, AuditLog, CatalogItem
 
 
 class AssistantTests(unittest.TestCase):
@@ -182,10 +183,18 @@ class AssistantTests(unittest.TestCase):
         self.assertEqual(unauthorized.status_code, 401)
 
         self._login_admin()
+        answer_payload = {
+            "reply": "Two SKUs are low.",
+            "needs_human": False,
+            "evidence": [{
+                "tool": "list_low_stock",
+                "result": {"total": 2, "returned": 2, "items": []},
+            }],
+        }
         with patch.object(
             main,
-            "answer_erp_question",
-            return_value={"reply": "Two SKUs are low.", "needs_human": False},
+            "run_admin_agent",
+            return_value=answer_payload,
         ) as answer:
             response = self.client.post(
                 "/api/admin/assistant/query",
@@ -193,7 +202,28 @@ class AssistantTests(unittest.TestCase):
             )
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["reply"], "Two SKUs are low.")
-        self.assertEqual(answer.call_args.kwargs["scope"], "admin")
+        self.assertEqual(response.json()["evidence"], answer_payload["evidence"])
+        self.assertEqual(answer.call_args.args[1], "Which stock is low?")
+        with self.session_factory() as db:
+            audit = db.scalar(
+                select(AuditLog).where(AuditLog.action == "assistant_query")
+            )
+        self.assertEqual(audit.details["tools"], ["list_low_stock"])
+
+    def test_admin_assistant_reports_missing_provider_configuration(self):
+        self._login_admin()
+        with patch.object(
+            main,
+            "run_admin_agent",
+            side_effect=AIConfigurationError("AI is not configured. Set ANTHROPIC_API_KEY."),
+        ):
+            response = self.client.post(
+                "/api/admin/assistant/query",
+                json={"text": "What needs attention?"},
+            )
+
+        self.assertEqual(response.status_code, 503)
+        self.assertIn("ANTHROPIC_API_KEY", response.json()["detail"])
 
     def test_erp_assistant_returns_structured_grounded_reply(self):
         raw = '{"reply":"2 pieces are available.","needs_human":false}'
